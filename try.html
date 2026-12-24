@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Posture Buddy in your browser</title>
-<meta name="description" content="Try Posture Buddy in your browser: your webcam watches your head angle and the window glows green when you sit well and yellow when you lean in, slump, look down, tilt or look up too high.">
+<meta name="description" content="Try Posture Buddy in your browser: your webcam watches your head angle, and a floating bar along the bottom of your screen glows green when you sit well and yellow when you lean in, slump, look down, tilt or look up too high, even while you use other apps.">
 <link rel="icon" id="fav" href="icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;800&family=Inter:wght@400;600&display=swap" rel="stylesheet">
@@ -57,10 +57,11 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
 <main>
   <section id="status">
     <h1 id="msg">Try it in your browser</h1>
-    <p id="sub">Turn on your camera and sit the way you normally do. This window glows green while you sit well and yellow when you lean in, slump, look down, tilt or look up too high. Video stays on your computer.</p>
+    <p id="sub">Press Start and sit the way you normally do. A floating bar opens that you can drag to the bottom of your screen. It stays on top of every app and tab, glowing green while you sit well and yellow when you lean in, slump, look down, tilt or look up too high. Video stays on your computer.</p>
     <div class="row">
-      <button class="btn" id="start">Start camera</button>
+      <button class="btn" id="start">Start</button>
       <button class="btn ghost" id="pause" hidden>Pause</button>
+      <button class="btn ghost" id="reopen" hidden>Open the floating bar</button>
     </div>
     <div class="ctl">
       <label for="strict">How strict
@@ -73,7 +74,7 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
   </section>
   <div class="cam" id="cam"><video id="v" playsinline muted></video><div class="ph" id="ph">Your camera preview shows here. Nothing is recorded or sent anywhere.</div></div>
 </main>
-<footer>This only works while this tab is open and in view. For a glow around your whole screen in every app, <a href="./">download the Mac app</a>. Posture Buddy is a reminder, not medical advice.</footer>
+<footer>Keep this tab open in the background while you work; closing it stops the floating bar. The bar works best in Chrome or Edge (in Safari it opens as a picture-in-picture window). For a glow around your whole screen, <a href="./">download the Mac app</a>. Posture Buddy is a reminder, not medical advice.</footer>
 
 <script type="module">
 {
@@ -93,7 +94,66 @@ function setEdge(state,text,detail){
   if(detail!==undefined)sub.textContent=detail;
   document.title=(state==='alert'?'🟡 ':state==='good'?'🟢 ':'')+(state==='alert'?text:'Posture Buddy');
   drawFav(state);
+  barState=state;barText=text;paintBar();
 }
+
+// ---------- floating bar ----------
+// A thin always-on-top window the person drags to the bottom of the screen.
+// Chrome and Edge: Document Picture-in-Picture. Safari: a wide picture-in-picture video drawn from a canvas.
+let bar=null,barState='off',barText='Starting…';
+const BAR_CSS=`html,body{margin:0;height:100%;overflow:hidden;background:#2a2e35}
+#b{position:fixed;inset:0;display:flex;align-items:center;justify-content:center;font:600 15px/1 Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:#eef0f3;transition:background .3s}
+#b.off{background:#3a3f47}
+#b.good{background:#4a9a82}
+#b.alert{background:#ebc83c;color:#1c2028;animation:p 1.2s ease-in-out infinite}
+@keyframes p{50%{background:#f6dc6e}}
+#v{position:fixed;left:0;top:0;width:2px;height:2px;opacity:.01}`;
+const BAR_COLORS={off:'#3a3f47',good:'#4a9a82',alert:'#ebc83c'};
+function barLabel(){return barState==='alert'?barText:barState==='good'?'':barText;}
+function paintBar(){
+  if(!bar)return;
+  const label=barLabel();
+  if(bar.kind==='doc'){
+    if(bar.el.className!==barState)bar.el.className=barState;
+    if(bar.t.textContent!==label)bar.t.textContent=label;
+    return;
+  }
+  const{ctx,canvas}=bar,W=canvas.width,H=canvas.height;
+  let c=BAR_COLORS[barState];
+  if(barState==='alert'&&Math.sin(performance.now()/190)>0)c='#f6dc6e';
+  ctx.fillStyle=c;ctx.fillRect(0,0,W,H);
+  if(label){ctx.fillStyle=barState==='alert'?'#1c2028':'#eef0f3';ctx.font='600 26px Inter,-apple-system,sans-serif';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(label,W/2,H/2);}
+}
+function barClosed(){
+  bar=null;$('reopen').hidden=false;
+  if(v.srcObject)$('ph').hidden=true;
+  if(v.parentNode!==$('cam')){v.id='v';$('cam').prepend(v);v.play().catch(()=>{});}
+}
+async function openBar(){
+  if(bar){if(bar.kind==='doc')bar.win.focus();return true;}
+  $('reopen').hidden=true;
+  if('documentPictureInPicture' in window){
+    try{
+      const win=await documentPictureInPicture.requestWindow({width:Math.round(screen.availWidth*0.9),height:48});
+      win.document.head.innerHTML='<title>Posture Buddy</title><style>'+BAR_CSS+'</style>';
+      win.document.body.innerHTML='<div id="b" class="off"><span id="t"></span></div>';
+      // The camera feed lives in the bar so it keeps updating while this tab is in the background.
+      win.document.body.append(v);v.play().catch(()=>{});
+      bar={kind:'doc',win,el:win.document.getElementById('b'),t:win.document.getElementById('t')};
+      win.addEventListener('pagehide',barClosed);
+      paintBar();return true;
+    }catch(e){}
+  }
+  try{
+    const canvas=document.createElement('canvas');canvas.width=1400;canvas.height=56;
+    const pv=document.createElement('video');pv.muted=true;pv.playsInline=true;pv.srcObject=canvas.captureStream(10);
+    bar={kind:'video',canvas,ctx:canvas.getContext('2d'),vid:pv};paintBar();
+    await pv.play();await pv.requestPictureInPicture();
+    pv.addEventListener('leavepictureinpicture',barClosed);
+    return true;
+  }catch(e){bar=null;$('reopen').hidden=false;return false;}
+}
+$('reopen').addEventListener('click',openBar);
 function drawFav(state){
   const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');
   g.fillStyle={good:'#4a9a82',alert:'#ebc83c',off:'#8a919c'}[state];g.beginPath();g.arc(32,32,28,0,7);g.fill();
@@ -133,12 +193,13 @@ function tick(){
 }
 async function start(){
   startBtn.disabled=true;startBtn.textContent='Starting…';
+  await openBar(); // must happen on the click itself
   try{
     const stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'},audio:false});
     v.srcObject=stream;await v.play();$('ph').hidden=true;
   }catch(e){
-    startBtn.disabled=false;startBtn.textContent='Start camera';
-    return setEdge('off','Camera not available','Your browser blocked the camera or none was found. Allow camera access for this page (the camera icon in the address bar), then press Start camera again.');
+    startBtn.disabled=false;startBtn.textContent='Start';
+    return setEdge('off','Camera not available','Your browser blocked the camera or none was found. Allow camera access for this page (the camera icon in the address bar), then press Start again.');
   }
   setEdge('off','Loading the face tracker…','This takes a few seconds the first time.');
   try{
@@ -150,7 +211,10 @@ async function start(){
     return setEdge('off','Couldn’t load the face tracker','Check your internet connection and try again.');
   }
   startBtn.hidden=true;pauseBtn.hidden=false;
-  timer=setInterval(tick,120);
+  // A worker keeps time, because browsers slow down timers in background tabs.
+  try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),120)'],{type:'text/javascript'})));w.onmessage=()=>{tick();if(bar&&bar.kind==='video')paintBar();};timer=w;}
+  catch(e){timer=setInterval(()=>{tick();if(bar&&bar.kind==='video')paintBar();},120);}
+  if(bar&&bar.kind==='doc'){$('ph').hidden=false;$('ph').textContent='The camera is running in the floating bar. Nothing is recorded or sent anywhere.';}
 }
 startBtn.addEventListener('click',start);
 pauseBtn.addEventListener('click',()=>{
