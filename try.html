@@ -39,7 +39,8 @@ select{min-height:40px;padding:0 10px;border-radius:10px;border:1px solid var(--
 .cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
 .cam .ph{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
 .cam .ph[hidden]{display:none}
-.cam.hide video{visibility:hidden}
+.cam.hide{display:none}
+main.nocam{grid-template-columns:minmax(0,1fr);max-width:760px}
 .cam #v{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01}
 details{margin-top:14px;font-size:14px;color:var(--mute)}
 summary{cursor:pointer;min-height:28px}
@@ -70,7 +71,7 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
         <select id="strict"><option value="0.7">Strict</option><option value="1" selected>Normal</option><option value="1.4">Relaxed</option></select></label>
       <label for="hold">Light up after
         <select id="hold"><option>2</option><option selected>3</option><option>5</option><option>10</option></select> seconds</label>
-      <label for="showcam"><input type="checkbox" id="showcam" checked> Show camera</label>
+      <label for="showcam"><input type="checkbox" id="showcam" checked> Show my camera view</label>
     </div>
     <details><summary>See the measurements</summary><div id="bars"></div></details>
   </section>
@@ -259,7 +260,10 @@ pauseBtn.addEventListener('click',()=>{
   paused=!paused;pauseBtn.textContent=paused?'Resume':'Pause';
   if(paused){badSince=0;alerting=false;setEdge('off','Paused','Press Resume when you’re back.');}
 });
-$('showcam').addEventListener('change',e=>$('cam').classList.toggle('hide',!e.target.checked));
+// Hiding the view only hides the picture; posture checking keeps running.
+function setCamView(on){$('cam').classList.toggle('hide',!on);document.querySelector('main').classList.toggle('nocam',!on);$('showcam').checked=on;}
+try{if(localStorage.getItem('pb.showcam')==='0')setCamView(false);}catch(e){}
+$('showcam').addEventListener('change',e=>{setCamView(e.target.checked);try{localStorage.setItem('pb.showcam',e.target.checked?'1':'0');}catch(err){}});
 drawFav('off');
 }
 </script>
