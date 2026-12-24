@@ -59,10 +59,11 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
 <main>
   <section id="status">
     <h1 id="msg">Try it in your browser</h1>
-    <p id="sub">Press Start and sit the way you normally do. A floating bar opens that you can drag to the bottom of your screen. It stays on top of every app and tab, glowing green while you sit well and yellow when you lean in, slump, look down, tilt or look up too high. Video stays on your computer.</p>
+    <p id="sub">Press Start and sit the way you normally do, with your shoulders in view. It learns how you sit in about 20 seconds, measuring your head against your shoulders so it works with any camera angle. A floating bar opens that you can drag to the bottom of your screen. It stays on top of every app and tab, glowing green while you sit well and yellow when you lean in, slump, drop your chin, tilt or look up too high. Video stays on your computer.</p>
     <div class="row">
       <button class="btn" id="start">Start</button>
       <button class="btn ghost" id="pause" hidden>Pause</button>
+      <button class="btn ghost" id="relearn" hidden>Relearn my posture</button>
       <button class="btn ghost" id="reopen" hidden>Open the floating bar</button>
     </div>
     <div class="ctl">
@@ -80,9 +81,15 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
 
 <script type="module">
 {
-const PROFILE={target:{hroll:1.673,hpitch:-16.094,dist:37.474},tol:{tilt:14.479,chin:12.776,chin_up:5.139,lean:6.323},chin_sign:1};
-const WORDS={tilt:"Head tilted, level out",lean:"Leaning in, sit back",chinDown:"Chin dropping, lift your head",chinUp:"Looking up too high, lower your chin"};
-const NAMES={tilt:"Head tilt",chin:"Chin up or down",lean:"Leaning in"};
+// Posture is measured against your own body (shoulders and neck), not the camera,
+// so it works on any computer and any camera angle. It learns how you sit in the first ~20 seconds.
+const WORDS={tilt:"Head tilted, level out",lean:"Leaning in, sit back",slump:"Slumping, sit tall",chinDown:"Chin dropping, lift your head",chinUp:"Looking up too high, lower your chin"};
+const NAMES={chin:"Chin up or down",tilt:"Head tilt",slump:"Slumping",lean:"Leaning in"};
+// How far each measure may drift from your normal before it counts (at Normal strictness).
+const TOL={tilt:9,chinDown:0.12,chinUp:0.10,slump:0.14,lean:0.12};
+const LEARN_MS=20000,BASE_KEY='pb.body.v1';
+let base=null,learn=null,pose=null,poser=null,tickN=0;
+try{base=JSON.parse(localStorage.getItem(BASE_KEY)||'null');}catch(e){}
 const $=id=>document.getElementById(id);
 const v=$('v'),msg=$('msg'),sub=$('sub'),startBtn=$('start'),pauseBtn=$('pause');
 let marker=null,timer=null,paused=false,s=null,lastFace=0,badSince=0,alerting=false,lastTs=0;
@@ -161,14 +168,44 @@ function drawFav(state){
   g.fillStyle={good:'#4a9a82',alert:'#ebc83c',off:'#8a919c'}[state];g.beginPath();g.arc(32,32,28,0,7);g.fill();
   $('fav').href=c.toDataURL();
 }
-function pose(d){ // MediaPipe web gives the 4x4 matrix column-major: M(r,c)=d[c*4+r]
-  const M=(r,c)=>d[c*4+r];
-  return{hpitch:Math.atan2(M(2,1),M(2,2))*180/Math.PI,hroll:Math.atan2(M(1,0),M(0,0))*180/Math.PI,dist:Math.abs(M(2,3))};
+// Face points: 33 and 263 outer eye corners, 1 nose tip, 152 chin. Pose points: 11 and 12 shoulders.
+function measure(face,body){
+  const W=v.videoWidth||640,H=v.videoHeight||480,P=l=>({x:l.x*W,y:l.y*H});
+  const L=P(face[33]),R=P(face[263]),chin=P(face[152]),nose=P(face[1]);
+  const s1=P(body[12]),s2=P(body[11]); // image-left and image-right shoulder
+  const sw=Math.hypot(s2.x-s1.x,s2.y-s1.y)||1,ux=(s2.x-s1.x)/sw,uy=(s2.y-s1.y)/sw;
+  const sm={x:(s1.x+s2.x)/2,y:(s1.y+s2.y)/2};
+  const up=p=>(p.x-sm.x)*uy-(p.y-sm.y)*ux;   // height above the shoulder line, along your own body's up direction
+  const eye={x:(L.x+R.x)/2,y:(L.y+R.y)/2},eyeUp=up(eye),chinUp=up(chin);
+  let tilt=Math.atan2(R.y-L.y,R.x-L.x)*180/Math.PI-Math.atan2(uy,ux)*180/Math.PI;
+  tilt=((tilt+540)%360)-180;
+  return{
+    tilt,                                   // head roll against the shoulder line
+    // Chin angle: where the nose tip sits between the eyes and the chin, measured along your body's up direction.
+    // The nose sticks out, so it slides toward the chin when you nod down and toward the eyes when you look up,
+    // while slumping, leaning or moving the camera barely change it.
+    nose:(eyeUp-up(nose))/Math.max(1,eyeUp-chinUp),
+    slump:eyeUp/sw,                         // neck height in shoulder-widths
+    lean:Math.hypot(R.x-L.x,R.y-L.y)/sw     // head size against shoulder width
+  };
 }
+// Negative = chin down, positive = chin up.
+function chinScore(m){return -(m.nose-base.nose)*1.5;}
 function deviations(m){
-  const T=PROFILE.target,tol=PROFILE.tol,t=+$('strict').value;
-  const tilt=m.hroll-T.hroll,chin=(m.hpitch-T.hpitch)*PROFILE.chin_sign,closer=T.dist-m.dist;
-  return{tilt:[tilt,Math.abs(tilt)/(tol.tilt*t)],chin:[chin,Math.abs(chin)/((chin>=0?tol.chin:tol.chin_up)*t)],lean:[closer,Math.max(0,closer)/(tol.lean*t)]};
+  const t=+$('strict').value,c=chinScore(m),tilt=m.tilt-base.tilt;
+  const slump=1-m.slump/base.slump,lean=m.lean/base.lean-1;
+  return{
+    chin:[c,c<0?-c/(TOL.chinDown*t):c/(TOL.chinUp*t)],
+    tilt:[tilt,Math.abs(tilt)/(TOL.tilt*t)],
+    slump:[slump,Math.max(0,slump)/(TOL.slump*t)],
+    lean:[lean,Math.max(0,lean)/(TOL.lean*t)]
+  };
+}
+function median(a){const b=[...a].sort((x,y)=>x-y);return b[b.length>>1];}
+function finishLearning(){
+  const b={};for(const k of Object.keys(learn[0]))b[k]=median(learn.map(x=>x[k]));
+  base=b;learn=null;try{localStorage.setItem(BASE_KEY,JSON.stringify(b));}catch(e){}
+  $('relearn').hidden=false;
 }
 function bars(dv){
   $('bars').innerHTML=Object.entries(dv).map(([k,[,r]])=>`<div class="bar"><span>${NAMES[k]}</span><i><span class="${r>1?'over':''}" style="width:${Math.min(100,r*50)}%"></span></i></div>`).join('')+'<div style="font-size:13px">The bar turns yellow past halfway, the limit.</div>';
@@ -177,19 +214,28 @@ function tick(){
   if(paused||!marker||v.readyState<2)return;
   const now=performance.now(),ts=Math.max(lastTs+1,Math.round(now));lastTs=ts;
   let res;try{res=marker.detectForVideo(v,ts);}catch(e){return;}
-  const t=Date.now();
-  const mats=res.facialTransformationMatrixes;
-  if(res.faceLandmarks&&res.faceLandmarks.length&&mats&&mats.length){
-    lastFace=t;const m=pose(mats[0].data);
+  if(poser&&(tickN++%2===0||!pose)){try{const pr=poser.detectForVideo(v,ts);pose=pr.landmarks&&pr.landmarks[0]||null;}catch(e){}}
+  const t=Date.now(),face=res.faceLandmarks&&res.faceLandmarks[0];
+  const shouldersOk=pose&&[11,12].every(i=>pose[i]&&(pose[i].visibility??1)>0.5&&pose[i].y<0.99&&pose[i].y>0);
+  if(face&&shouldersOk){
+    lastFace=t;const m=measure(face,pose);
     if(!s)s=m;else for(const k in m)s[k]+=(m[k]-s[k])*0.35;
   }else if(t-lastFace>2500)s=null;
-  if(!s){badSince=0;alerting=false;return setEdge('off','Looking for you…','Face the camera so Posture Buddy can see you.');}
+  if(!s){badSince=0;alerting=false;
+    return face?setEdge('off','Show your shoulders','Posture Buddy measures your head against your shoulders. Sit back a little or tilt the camera down until your shoulders are in the picture.')
+               :setEdge('off','Looking for you…','Face the camera so Posture Buddy can see you.');}
+  if(!base){
+    if(!learn)learn=[],learn.t0=t;
+    learn.push({...s});
+    if(t-learn.t0<LEARN_MS||learn.length<40)return setEdge('off','Learning how you sit…','Sit the way you normally sit well and work as usual. This takes about 20 seconds, then it watches for changes.');
+    finishLearning();
+  }
   const dv=deviations(s);bars(dv);
   const key=Object.keys(dv).reduce((a,b)=>dv[a][1]>=dv[b][1]?a:b),worst=dv[key][1];
   if(worst>1){if(!badSince)badSince=t;}else if(worst<0.85){badSince=0;alerting=false;}
   if(badSince&&t-badSince>=(+$('hold').value)*1000)alerting=true;
   if(alerting){
-    const text=key==='chin'?(dv.chin[0]>0?WORDS.chinDown:WORDS.chinUp):WORDS[key];
+    const text=key==='chin'?(dv.chin[0]<0?WORDS.chinDown:WORDS.chinUp):WORDS[key];
     setEdge('alert',text,'Sit back the way you normally sit well and the glow goes back to green.');
   }else setEdge('good','Good posture','Keep this tab open while you work. It turns yellow if your posture slips for a few seconds.');
 }
@@ -209,7 +255,8 @@ async function start(){
   try{
     const vision=await import('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/vision_bundle.mjs');
     const files=await vision.FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.21/wasm');
-    marker=await vision.FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'face_landmarker.task'},runningMode:'VIDEO',numFaces:1,outputFacialTransformationMatrixes:true});
+    marker=await vision.FaceLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'face_landmarker.task'},runningMode:'VIDEO',numFaces:1});
+    poser=await vision.PoseLandmarker.createFromOptions(files,{baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task'},runningMode:'VIDEO',numPoses:1});
   }catch(e){
     startBtn.disabled=false;startBtn.textContent='Try again';
     return setEdge('off','Couldn’t load the face tracker','Check your internet connection and try again.');
@@ -225,6 +272,8 @@ pauseBtn.addEventListener('click',()=>{
   paused=!paused;pauseBtn.textContent=paused?'Resume':'Pause';
   if(paused){badSince=0;alerting=false;setEdge('off','Paused','Press Resume when you’re back.');}
 });
+$('relearn').addEventListener('click',()=>{base=null;learn=null;badSince=0;alerting=false;$('relearn').hidden=true;try{localStorage.removeItem(BASE_KEY);}catch(e){}});
+if(base)$('relearn').hidden=false;
 $('showcam').addEventListener('change',e=>$('cam').classList.toggle('hide',!e.target.checked));
 drawFav('off');
 }
