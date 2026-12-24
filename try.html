@@ -38,7 +38,9 @@ select{min-height:40px;padding:0 10px;border-radius:10px;border:1px solid var(--
 .cam{position:relative;border-radius:18px;overflow:hidden;background:var(--band);aspect-ratio:4/3;display:grid;place-items:center}
 .cam video{width:100%;height:100%;object-fit:cover;transform:scaleX(-1);display:block}
 .cam .ph{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
+.cam .ph[hidden]{display:none}
 .cam.hide video{visibility:hidden}
+.cam #v{position:absolute;left:0;top:0;width:2px;height:2px;opacity:.01}
 details{margin-top:14px;font-size:14px;color:var(--mute)}
 summary{cursor:pointer;min-height:28px}
 #bars{display:grid;gap:8px;margin-top:10px}
@@ -72,7 +74,7 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
     </div>
     <details><summary>See the measurements</summary><div id="bars"></div></details>
   </section>
-  <div class="cam" id="cam"><video id="v" playsinline muted></video><div class="ph" id="ph">Your camera preview shows here. Nothing is recorded or sent anywhere.</div></div>
+  <div class="cam" id="cam"><video id="pv" playsinline muted></video><video id="v" playsinline muted></video><div class="ph" id="ph">Your camera preview shows here. Nothing is recorded or sent anywhere.</div></div>
 </main>
 <footer>Keep this tab open in the background while you work; closing it stops the floating bar. The bar works best in Chrome or Edge (in Safari it opens as a picture-in-picture window). For a glow around your whole screen, <a href="./">download the Mac app</a>. Posture Buddy is a reminder, not medical advice.</footer>
 
@@ -126,7 +128,7 @@ function paintBar(){
 }
 function barClosed(){
   bar=null;$('reopen').hidden=false;
-  if(v.srcObject)$('ph').hidden=true;
+
   if(v.parentNode!==$('cam')){v.id='v';$('cam').prepend(v);v.play().catch(()=>{});}
 }
 async function openBar(){
@@ -197,6 +199,8 @@ async function start(){
   try{
     const stream=await navigator.mediaDevices.getUserMedia({video:{width:640,height:480,facingMode:'user'},audio:false});
     v.srcObject=stream;await v.play();$('ph').hidden=true;
+    // The preview on this page is its own copy of the feed; the tracker uses v, which may live in the floating bar.
+    $('pv').srcObject=stream;$('pv').play().catch(()=>{});
   }catch(e){
     startBtn.disabled=false;startBtn.textContent='Start';
     return setEdge('off','Camera not available','Your browser blocked the camera or none was found. Allow camera access for this page (the camera icon in the address bar), then press Start again.');
@@ -214,7 +218,7 @@ async function start(){
   // A worker keeps time, because browsers slow down timers in background tabs.
   try{const w=new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),120)'],{type:'text/javascript'})));w.onmessage=()=>{tick();if(bar&&bar.kind==='video')paintBar();};timer=w;}
   catch(e){timer=setInterval(()=>{tick();if(bar&&bar.kind==='video')paintBar();},120);}
-  if(bar&&bar.kind==='doc'){$('ph').hidden=false;$('ph').textContent='The camera is running in the floating bar. Nothing is recorded or sent anywhere.';}
+
 }
 startBtn.addEventListener('click',start);
 pauseBtn.addEventListener('click',()=>{
