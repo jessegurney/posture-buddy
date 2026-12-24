@@ -59,11 +59,10 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
 <main>
   <section id="status">
     <h1 id="msg">Try it in your browser</h1>
-    <p id="sub">Press Start and sit the way you normally do, with your shoulders in view. It learns how you sit in about 20 seconds, measuring your head against your shoulders so it works with any camera angle. A floating bar opens that you can drag to the bottom of your screen. It stays on top of every app and tab, glowing green while you sit well and yellow when you lean in, slump, drop your chin, tilt or look up too high. Video stays on your computer.</p>
+    <p id="sub">Press Start and sit the way you normally do, with your shoulders in view. It measures your head against your shoulders, so it works with any camera angle. A floating bar opens that you can drag to the bottom of your screen. It stays on top of every app and tab, glowing green while you sit well and yellow when you lean in, slump, drop your chin, tilt or look up too high. Video stays on your computer.</p>
     <div class="row">
       <button class="btn" id="start">Start</button>
       <button class="btn ghost" id="pause" hidden>Pause</button>
-      <button class="btn ghost" id="relearn" hidden>Relearn my posture</button>
       <button class="btn ghost" id="reopen" hidden>Open the floating bar</button>
     </div>
     <div class="ctl">
@@ -82,14 +81,13 @@ footer{padding:0 max(5vw,24px) 28px;font-size:14px;color:var(--mute);text-align:
 <script type="module">
 {
 // Posture is measured against your own body (shoulders and neck), not the camera,
-// so it works on any computer and any camera angle. It learns how you sit in the first ~20 seconds.
+// so it works on any computer and any camera angle. Everyone is measured against this built-in good posture.
 const WORDS={tilt:"Head tilted, level out",lean:"Leaning in, sit back",slump:"Slumping, sit tall",chinDown:"Chin dropping, lift your head",chinUp:"Looking up too high, lower your chin"};
 const NAMES={chin:"Chin up or down",tilt:"Head tilt",slump:"Slumping",lean:"Leaning in"};
 // How far each measure may drift from your normal before it counts (at Normal strictness).
 const TOL={tilt:9,chinDown:0.12,chinUp:0.10,slump:0.14,lean:0.12};
-const LEARN_MS=20000,BASE_KEY='pb.body.v1';
-let base=null,learn=null,pose=null,poser=null,tickN=0;
-try{base=JSON.parse(localStorage.getItem(BASE_KEY)||'null');}catch(e){}
+const base={tilt:3.299,nose:0.3642,slump:0.5859,lean:0.2784};
+let pose=null,poser=null,tickN=0;
 const $=id=>document.getElementById(id);
 const v=$('v'),msg=$('msg'),sub=$('sub'),startBtn=$('start'),pauseBtn=$('pause');
 let marker=null,timer=null,paused=false,s=null,lastFace=0,badSince=0,alerting=false,lastTs=0;
@@ -201,12 +199,7 @@ function deviations(m){
     lean:[lean,Math.max(0,lean)/(TOL.lean*t)]
   };
 }
-function median(a){const b=[...a].sort((x,y)=>x-y);return b[b.length>>1];}
-function finishLearning(){
-  const b={};for(const k of Object.keys(learn[0]))b[k]=median(learn.map(x=>x[k]));
-  base=b;learn=null;try{localStorage.setItem(BASE_KEY,JSON.stringify(b));}catch(e){}
-  $('relearn').hidden=false;
-}
+
 function bars(dv){
   $('bars').innerHTML=Object.entries(dv).map(([k,[,r]])=>`<div class="bar"><span>${NAMES[k]}</span><i><span class="${r>1?'over':''}" style="width:${Math.min(100,r*50)}%"></span></i></div>`).join('')+'<div style="font-size:13px">The bar turns yellow past halfway, the limit.</div>';
 }
@@ -224,12 +217,6 @@ function tick(){
   if(!s){badSince=0;alerting=false;
     return face?setEdge('off','Show your shoulders','Posture Buddy measures your head against your shoulders. Sit back a little or tilt the camera down until your shoulders are in the picture.')
                :setEdge('off','Looking for you…','Face the camera so Posture Buddy can see you.');}
-  if(!base){
-    if(!learn)learn=[],learn.t0=t;
-    learn.push({...s});
-    if(t-learn.t0<LEARN_MS||learn.length<40)return setEdge('off','Learning how you sit…','Sit the way you normally sit well and work as usual. This takes about 20 seconds, then it watches for changes.');
-    finishLearning();
-  }
   const dv=deviations(s);bars(dv);
   const key=Object.keys(dv).reduce((a,b)=>dv[a][1]>=dv[b][1]?a:b),worst=dv[key][1];
   if(worst>1){if(!badSince)badSince=t;}else if(worst<0.85){badSince=0;alerting=false;}
@@ -272,8 +259,6 @@ pauseBtn.addEventListener('click',()=>{
   paused=!paused;pauseBtn.textContent=paused?'Resume':'Pause';
   if(paused){badSince=0;alerting=false;setEdge('off','Paused','Press Resume when you’re back.');}
 });
-$('relearn').addEventListener('click',()=>{base=null;learn=null;badSince=0;alerting=false;$('relearn').hidden=true;try{localStorage.removeItem(BASE_KEY);}catch(e){}});
-if(base)$('relearn').hidden=false;
 $('showcam').addEventListener('change',e=>$('cam').classList.toggle('hide',!e.target.checked));
 drawFav('off');
 }
